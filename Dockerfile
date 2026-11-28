@@ -1,4 +1,5 @@
-FROM node:24-alpine AS base
+# Build-only stage; the runtime image below is nginx, so Node/npm do not ship.
+FROM node:24.22.1-alpine3.24 AS base
 
 FROM base AS deps
 WORKDIR /app
@@ -21,7 +22,18 @@ RUN npm run build
 # nginx-unprivileged runs as a non-root user, listens on a non-privileged port,
 # and writes its pid + temp dirs under /tmp — so the image runs under a hardened
 # securityContext (readOnlyRootFilesystem, non-root) with only /tmp writable.
-FROM nginxinc/nginx-unprivileged:stable-alpine AS runner
+# Pinned tag (mainline = 1.31.x) so rebuilds pick the same patched Alpine 3.24 base.
+# Pulled from the nginx public ECR repository, which publishes new releases
+# before Docker Hub does.
+FROM public.ecr.aws/nginx/nginx-unprivileged:1.31.9-alpine3.24 AS runner
+
+# zlib (CVE-2026-85091) and libcrypto3/libssl3 (OpenSSL 3.5.9-r0 CVEs, fixed in
+# 3.5.9-r1) are preinstalled in the base image, so `apk add` would not update
+# them. The base image runs as UID 101, so switch to root for this layer only.
+USER root
+RUN apk upgrade --no-cache zlib brotli-libs curl libcurl libexpat libx11 libxpm libxslt musl musl-utils libcrypto3 libssl3
+USER 101
+
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
